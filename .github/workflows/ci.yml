@@ -73,7 +73,9 @@ jobs:
   # scanner is JVM-based and only needs to run once, on Linux, per PR.
   sonar:
     name: SonarCloud (PR gate)
-    if: github.event_name == 'pull_request'
+    # Not on Dependabot PRs: they get no Actions secrets, so SONAR_TOKEN is empty and the scan
+    # fails, and a dependency bump has no new code to gate (tamp-build/tamp#195).
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     env:
       DOTNET_NOLOGO: '1'
