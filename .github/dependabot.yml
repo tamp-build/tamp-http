@@ -21,7 +21,12 @@ updates:
   # cannot resolve CPM versions, so Dependabot alerts never fire for NuGet here. NuGet audit at
   # restore and the nightly grype scan of the SBOM are what catch advisories.
   - package-ecosystem: nuget
-    directory: /
+    # Two directories, one grouped PR. `/` alone reaches only the projects in the .slnx, and
+    # build/Build.csproj is not in it. That project is where the Tamp build-tooling packages
+    # are referenced, and it references Tamp.Core unconditionally (src/ does so only when
+    # TampCoreMode=package, which Dependabot cannot set), so without `/build` Dependabot never
+    # proposes a Tamp.* bump.
+    directories: ["/", "/build"]
     schedule:
       interval: monthly
     groups:
