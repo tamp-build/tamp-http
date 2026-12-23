@@ -16,9 +16,9 @@ permissions:
 jobs:
   nightly:
     # Pin the workflow and the tool to the same tamp commit.
-    uses: tamp-build/tamp/.github/workflows/satellite-nightly.yml@135cbe6cdf934cdae8ccec330b36c027e3bbab08
+    uses: tamp-build/tamp/.github/workflows/satellite-nightly.yml@9c64d6ee33975cb2abe6b3af60d16245d59ba0e6
     with:
-      tamp-ref: 135cbe6cdf934cdae8ccec330b36c027e3bbab08
+      tamp-ref: 9c64d6ee33975cb2abe6b3af60d16245d59ba0e6
     secrets:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
       FINDINGS_TOKEN: ${{ secrets.FINDINGS_TOKEN }}
