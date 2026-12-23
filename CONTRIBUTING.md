@@ -1,96 +1,76 @@
-# Contributing to Tamp
+# Contributing to tamp-http
 
-Thanks for considering a contribution. Tamp is small enough that one maintainer reviews everything, so PRs that arrive with the conventions below get merged faster.
-
-## Ground rules
-
-- Be kind. The [Code of Conduct](CODE_OF_CONDUCT.md) applies in every issue, PR, and discussion.
-- The architecture, governance, and naming conventions are recorded in [`docs/adr/`](docs/adr/). Read the ADR for an area before proposing a change to it.
-- Decisions evolve via successor ADRs. Don't argue with an Accepted ADR in a code-review thread; open a follow-up ADR proposal.
+`tamp-http` is a satellite of [Tamp](https://github.com/tamp-build/tamp). The ground rules, the ADR process, the code style and what is out of scope are Tamp's, and they are written down once, in [Tamp's CONTRIBUTING.md](https://github.com/tamp-build/tamp/blob/main/CONTRIBUTING.md). Read that first. This file covers only what is specific to working in this repo.
 
 ## Getting set up
 
-Tamp targets [.NET 8, 9, and 10](docs/adr/0015-target-framework-strategy.md) — every assembly multi-targets all three. You need all three SDKs installed locally to run the full test matrix.
-
-```bash
-# macOS — Microsoft pkg installers via Homebrew
-brew install --cask dotnet-sdk@8 dotnet-sdk@9 dotnet-sdk
-
-# Linux — Microsoft package feed (see https://learn.microsoft.com/dotnet/core/install/linux)
-# Windows — winget install Microsoft.DotNet.SDK.8 / .9 / .10
-```
-
-Verify:
+The projects target `net10.0` and `net11.0`, and `global.json` pins the .NET 11 SDK. You need both SDKs: SDK 10 cannot target `net11.0`, and the build project under `build/` runs on .NET 10.
 
 ```bash
 dotnet --list-sdks
-# 8.0.x, 9.0.x, 10.0.x
+# 10.0.x, 11.0.x
+
+git clone https://github.com/tamp-build/tamp-http.git
+cd tamp-http
+dotnet test Tamp.Http.slnx -p:TampCoreMode=package
 ```
 
-Then:
+`TampCoreMode` decides where Tamp.Core comes from:
 
-```bash
-git clone git@github.com:tamp-build/tamp.git
-cd tamp
-dotnet restore Tamp.slnx
-dotnet build Tamp.slnx
-dotnet test Tamp.slnx
-```
+- `package` uses the published Tamp.Core from nuget.org, at the version in `Directory.Packages.props`. CI and releases build this way.
+- `project`, the default, references Tamp.Core's source from a sibling clone at `../tamp`. Use it when you are changing core and this repo together.
 
-A clean build is zero warnings, zero errors, every test green across all three TFMs. CI enforces this on every PR.
-
-## Repository layout
-
-Per [ADR 0006](docs/adr/0006-repo-layout-monorepo.md):
-
-```
-src/                 production code, one project per shipping NuGet
-tests/               one xUnit project per src project, parallel naming
-docs/adr/            Architecture Decision Records (MADR format)
-.github/workflows/   CI definitions
-```
+A clean build is zero warnings and zero errors, with every test green on both target frameworks. CI enforces that on every PR, on Linux and Windows.
 
 ## Pull request flow
 
-1. **Open an issue first** for anything more involved than a typo. The maintainer team uses YouTrack internally for work tracking — for outside contributors a GitHub issue is fine; the maintainer mirrors it as needed.
-2. **Branch from `main`.** Topic branches; no long-lived feature branches.
-3. **Keep PRs scoped to one project's surface plus the Core changes that justify it** ([ADR 0006 §Negative](docs/adr/0006-repo-layout-monorepo.md)). A PR that touches everything is harder to review than three focused ones.
-4. **Tests are mandatory** for new behavior — boundary values, null/empty inputs, unicode, concurrency where applicable. The bar is "tests find bugs," not "tests cover lines."
-5. **Run the full matrix locally** before pushing — `dotnet test Tamp.slnx`. CI will catch what you missed; saving CI cycles is polite.
-6. **Commit messages** use a leading conventional-style prefix (`feat:`, `fix:`, `docs:`, `build:`, `ci:`, `chore:`, `refactor:`, `test:`). Body explains the *why*; the diff already shows the *what*.
+1. **Open an issue first** for anything more involved than a typo.
+2. **Branch from `main`**, one topic per branch.
+3. **Tests are mandatory** for new behaviour. For a wrapper that means asserting the exact arguments it emits, checked against the tool's own `--help` or documentation at the wrapped version, not against what the code already does.
+4. **Add a `CHANGELOG.md` entry.** Release notes are generated from it.
+5. **Commit messages** use a conventional prefix (`feat:`, `fix:`, `docs:`, `build:`, `ci:`, `chore:`, `refactor:`, `test:`). The body explains the *why*; the diff already shows the *what*.
+6. **Close the issue with a comment, not just a merge.** See [Closing an issue](#closing-an-issue). A `Closes #N` alone closes it silently.
 
-## Proposing an ADR
+## Closing an issue
 
-Per [ADR 0009 §3](docs/adr/0009-governance-and-namespace-policy.md):
+An issue is a question someone asked. Closing it without answering leaves the next reader, human or agent, to reconstruct what happened from a diff.
 
-1. Pick the next number from the existing files in `docs/adr/`.
-2. Open a PR adding `docs/adr/NNNN-kebab-case-title.md` with `Status: Proposed` in the front matter.
-3. Update the index in `docs/adr/README.md`.
-4. Discussion happens in the PR. Lazy consensus moves it to `Accepted`.
-5. ADRs are append-only after acceptance. To revise, write a successor that supersedes the old one; don't edit the substance of an Accepted ADR in place.
+**Never let a merge close an issue silently.** A `Closes #N` in a PR body closes the issue with no explanation attached, so post a closing comment as well. It is the only place the whole story is written down in one piece.
 
-## Style and conventions
+A closing comment says, briefly:
 
-- **Editor:** Anything that respects `.editorconfig` and the central `Directory.Build.props` settings (`Nullable=enable`, `TreatWarningsAsErrors=true`, `LangVersion=latest`).
-- **Line length:** Soft limit ~100 chars. Don't reflow other people's code on unrelated edits.
-- **Comments:** explain *why*, not *what*. The compiler reads the code; the next maintainer reads the comments.
-- **Tests use xUnit + Bogus.** Theory tests for boundary cases. Avoid mocks where a real object will do.
-- **Public API:** every public type or member needs an XML doc summary. Internal types are exempt unless they're load-bearing.
-- **Don't add transitive dependencies casually.** Tamp's small-core promise hinges on a tight dependency graph. New `<PackageVersion>` entries in `Directory.Packages.props` need a justification in the PR body.
+1. **What was done**, in a sentence or two, including anything that turned out differently from what the issue proposed, and why.
+2. **Where it landed**: the PR, and the merge commit.
+3. **Which release carries it**, with the version and package. If it is merged but unreleased, say that instead and say so plainly: *"merged to `main`, unreleased"*. Do not imply a fix is available when it is not installable.
+4. **What was deliberately not done**: scope dropped, a follow-up filed, a constraint that could not be met. If the issue's acceptance criteria cannot be verified from here, say which ones and what would verify them.
 
-## What we're NOT looking for
+When the fix ships later than the merge, the closing comment can only promise a version, and a promise is not the second half of this rule. Say "merged to `main`, unreleased" *and* apply the **`awaiting-release`** label. The release workflow then announces the version on every issue that is both cited in the release notes and carrying that label, so the loop closes without anyone remembering to close it.
 
-(See also [`README.md` § Out of Scope](README.md).)
+The label is the part that matters. An undertaking in prose is not queryable, so a forgotten one is invisible; a label makes the set of issues waiting for a version a list anyone can pull. Both halves are required because either alone fails: the notes also cite issues for context, so announcing on every cited issue would claim a version for things that did not ship, and announcing on every labelled issue would claim one for fixes merged after the tag.
 
-- Build-script DSLs (YAML, JSON, scripted C#). Tamp builds are .NET console projects, period.
-- Distributed-build remoting. Bazel-style remote execution is a different project.
-- Editor plugins. Generated `tasks.json` / `launch.json` is enough.
-- Wrappers that depend on `Tamp.Core` internals. Module wrappers consume the public surface; if you need Core internals, that's an ADR.
+```markdown
+Fixed in **Tamp.Grype 0.2.0** — https://www.nuget.org/packages/Tamp.Grype/0.2.0
+
+PR #7, merged as `2031f57`. SARIF is now built from grype's JSON rather than patched after the
+fact, because the affected version only exists in the message prose (see the PR for the measurements).
+
+Not done: ingestion against GitLab itself is unverified. Schema-shaped correctness is necessary but
+not sufficient, and the acceptance test needs a pipeline run.
+```
+
+The same rule holds for an issue closed **without** a change: say why (not reproducible, working as intended, superseded by #M). "Closed" with no comment reads as "ignored", and the question comes back.
+
+## Releasing
+
+A release is a `vX.Y.Z` tag on `main`. The tag sets the package version, so before tagging, set `<Version>` in `Directory.Build.props` to match and give `CHANGELOG.md` a section for that version. The `release` workflow then:
+
+1. waits for CI on the tagged commit (the Linux and Windows jobs must have passed),
+2. packs and pushes to nuget.org through trusted publishing, with no API key,
+3. creates the GitHub Release for the tag from the CHANGELOG section and attaches the packages,
+4. comments the version on every issue the notes cite that carries `awaiting-release`.
+
+nuget.org can take 40 minutes to validate and index a new version. Until it has, the version is not installable, whatever the workflow's green check says.
 
 ## Reporting security issues
 
-See [`SECURITY.md`](SECURITY.md). Don't open public issues for vulnerabilities.
-
-## Recognition
-
-Substantial contributors are added to `MAINTAINERS.md` per [ADR 0009 §2.2](docs/adr/0009-governance-and-namespace-policy.md). The bar is sustained engagement and trust, not contribution count.
+See [`SECURITY.md`](SECURITY.md). Do not open a public issue for a vulnerability.
