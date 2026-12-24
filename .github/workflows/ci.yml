@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  schedule:
+    # Weekly, with macOS (tamp-build/tamp#296). Each repository has a slot of its own, so that the
+    # fleet does not queue for macOS runners all at once.
+    - cron: '12 11 * * 4'
   workflow_dispatch:
 
 permissions:
@@ -16,7 +20,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # macOS runs once a week, on this workflow's schedule, and on a manual run of this workflow: not
+        # on pull requests or pushes (tamp-build/tamp#296). Hosted macOS runners are scarce. With macOS
+        # on every change, a day of fleet-wide changes left 520 runs marked failed whose only job that
+        # had not passed was a macOS job that waited 24 hours for a runner and was cancelled. Ubuntu and
+        # Windows are the required checks, and their job names are unchanged.
+        #
+        # A scheduled or manual run includes Ubuntu and Windows as well, so that it is a complete CI
+        # run: the release workflow reads the newest CI run on a commit and requires both in it.
+        #
+        # A macOS job that is cancelled with an empty runner_name and no steps was never given a runner.
+        # That is capacity, never a test failure, and re-running the job is the fix.
+        os: ${{ fromJSON((github.event_name == 'push' || github.event_name == 'pull_request') && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     env:
       DOTNET_NOLOGO: '1'
