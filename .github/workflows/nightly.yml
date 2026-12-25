@@ -6,8 +6,9 @@ name: Nightly
 # Fast build + unit tests live in ci.yml, which also runs the per-PR new-code gate.
 on:
   schedule:
-    # 07:00 UTC daily.
-    - cron: '0 7 * * *'
+    # 07:33 UTC daily. Not on the hour: GitHub starts runs scheduled then hours late, and every
+    # tamp-build nightly was scheduled for 07:00.
+    - cron: '33 7 * * *'
   workflow_dispatch:
 
 permissions:
@@ -16,9 +17,9 @@ permissions:
 jobs:
   nightly:
     # Pin the workflow and the tool to the same tamp commit.
-    uses: tamp-build/tamp/.github/workflows/satellite-nightly.yml@9c64d6ee33975cb2abe6b3af60d16245d59ba0e6
+    uses: tamp-build/tamp/.github/workflows/satellite-nightly.yml@cd9a32edb18170882e258c6a49cf30700e61b3aa
     with:
-      tamp-ref: 9c64d6ee33975cb2abe6b3af60d16245d59ba0e6
+      tamp-ref: cd9a32edb18170882e258c6a49cf30700e61b3aa
     secrets:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
       FINDINGS_TOKEN: ${{ secrets.FINDINGS_TOKEN }}
