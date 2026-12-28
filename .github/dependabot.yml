@@ -14,6 +14,11 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: ci
+    # The shared nightly is pinned to a tamp commit and moved by hand (tamp-build/tamp#407). tamp's main
+    # moves most days, and a weekly PR here to follow it would test nothing: the nightly does not run on
+    # pull requests.
+    ignore:
+      - dependency-name: "tamp-build/tamp/.github/workflows/satellite-nightly.yml"
 
   # NuGet (tamp-build/tamp#195). Versions live in Directory.Packages.props (central package
   # management), which Dependabot edits in place. One grouped PR a month keeps the repo current
