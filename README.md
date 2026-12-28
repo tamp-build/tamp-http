@@ -163,11 +163,56 @@ also set it per instance (`Timeout.InfiniteTimeSpan` for no limit).
 
 A client that builds its own `HttpClient` disables that client's built-in 100 s
 `Timeout`, so `RequestTimeout` is the only limit. **An injected `HttpClient` keeps
-its own `Timeout`**, because a shared client is never modified. The shorter limit
+its own `Timeout`**, because an injected client is never modified (see
+[Sharing an `HttpClient`](#sharing-an-httpclient)). The shorter limit
 wins, so a plain `new HttpClient()` still stops every request at 100 s. When that
 happens the exception has `IsHttpClientTimeout == true` and the message tells you
 to set `HttpClient.Timeout = Timeout.InfiniteTimeSpan` or stop injecting the
 client.
+
+## Sharing an `HttpClient`
+
+By default a client owns its `HttpClient` and disposes it. Pass one to the
+constructor to share its connection pool, or to use your own handler:
+
+```csharp
+var http = new HttpClient();
+using var kudu = new KuduClient(site, ApiCredential.Basic(user, pwd), http: http);
+using var arm  = new ManagementClient(sub, rg, site, ApiCredential.Bearer(armToken), http: http);
+```
+
+- **The injected `HttpClient` is never modified** (0.3.1+). It may have sent
+  requests before. You dispose it.
+- **Each client sends to its own `BaseUri`** and puts its own credential,
+  `User-Agent` and `Accept` on each request. The `BaseAddress` of the injected
+  `HttpClient` is ignored.
+- **Its `DefaultRequestHeaders` still go out with every request** of every client
+  that shares it. A default `User-Agent` or `Accept` is sent in front of the
+  client's own. Do not put a credential there.
+- `disableConnectionVerification` has no effect on an injected `HttpClient`;
+  configure its handler.
+
+Before 0.3.1 every client on a shared `HttpClient` sent its requests, credential
+included, to the first client's host. On an older version, give each client its
+own `HttpClient`.
+
+### Request URIs
+
+A relative URI is combined with `BaseUri`, with or without a trailing slash on it.
+A leading `/` replaces the path of `BaseUri`:
+
+| `BaseUri` | Relative URI | Sent to |
+|---|---|---|
+| `https://host/org` | `items?top=5` | `https://host/org/items?top=5` |
+| `https://host/org` | `/items` | `https://host/items` |
+
+An absolute URI is accepted if its scheme, host and port are those of `BaseUri`.
+Any other throws `ArgumentException` before anything is sent, because the request
+would carry this client's credential.
+
+A subclass should send through the helper methods or `SendRawAsync`, not through
+the protected `Http` property: an injected `HttpClient` has neither the client's
+`BaseAddress` nor its headers.
 
 ## JSON shape
 
