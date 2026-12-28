@@ -18,7 +18,7 @@ jobs:
   nightly:
     # One pin (tamp-build/tamp#407): the findings-ingest tool and the scan scripts come from the same tamp
     # commit as the workflow. Dependabot is told to leave this line alone; it is moved by hand.
-    uses: tamp-build/tamp/.github/workflows/satellite-nightly.yml@777bdbb4def59e2eb24e7e9108e095a96eebec74
+    uses: tamp-build/tamp/.github/workflows/satellite-nightly.yml@d1a494c8a13f2acfb9fbb7a2114a0140bc5f946b
     secrets:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
       FINDINGS_TOKEN: ${{ secrets.FINDINGS_TOKEN }}
