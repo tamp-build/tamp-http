@@ -32,14 +32,14 @@ public sealed class TampApiClientTests
     [Fact]
     public void BaseUri_Gets_Trailing_Slash()
     {
-        var (client, _) = MakeClient(new Uri("https://api.example.com"));
+        using var client = new TestApiClient(new Uri("https://api.example.com"), ApiCredential.None);
         Assert.EndsWith("/", client.Http_BaseAddressForTest());
     }
 
     [Fact]
     public void BaseUri_Already_Trailing_Slash_Is_Unchanged()
     {
-        var (client, _) = MakeClient(new Uri("https://api.example.com/"));
+        using var client = new TestApiClient(new Uri("https://api.example.com/"), ApiCredential.None);
         Assert.Equal("https://api.example.com/", client.Http_BaseAddressForTest());
     }
 
@@ -275,7 +275,7 @@ public sealed class TampApiClientTests
 
 internal static class TestApiClientExtensions
 {
-    // Tests need to inspect the underlying HttpClient's BaseAddress to
+    // Tests need to inspect the BaseAddress of a client-owned HttpClient to
     // verify trailing-slash normalization. The Http property is protected;
     // an extension-method bridge in the same assembly exposes it cleanly.
     public static string Http_BaseAddressForTest(this TestApiClient client)

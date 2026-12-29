@@ -25,10 +25,19 @@ namespace Tamp.Http;
 /// </summary>
 public abstract class TampApiClient : IDisposable
 {
-    /// <summary>Base URL for all requests. Relative paths in endpoint methods are combined against this.</summary>
+    /// <summary>
+    /// Base URL for all requests. Relative paths in endpoint methods are combined against this, whatever
+    /// <see cref="HttpClient"/> the client was given and whatever that one's <see cref="HttpClient.BaseAddress"/> is.
+    /// </summary>
     public Uri BaseUri { get; }
 
     /// <summary>Underlying HttpClient. Exposed for subclasses that need to tune timeouts, headers, etc.</summary>
+    /// <remarks>
+    /// When the <see cref="HttpClient"/> was injected, it can be shared with other clients: do not change it, and do
+    /// not send through it directly. Its <see cref="HttpClient.BaseAddress"/> is not this client's
+    /// <see cref="BaseUri"/> and may be null, and requests sent that way carry none of this client's headers. Use the
+    /// helper methods or <see cref="SendRawAsync"/> instead.
+    /// </remarks>
     protected HttpClient Http { get; }
 
     /// <summary>Authentication credential applied to every outgoing request.</summary>
@@ -90,16 +99,33 @@ public abstract class TampApiClient : IDisposable
 
     private readonly bool _disposeHttp;
 
+    // BaseUri with a trailing slash, so that a relative path is appended to it.
+    private readonly Uri _requestBase;
+
+    // The User-Agent this client adds to each request. Null when the client owns its HttpClient, where the
+    // default request headers carry it.
+    private readonly string? _perRequestUserAgent;
+
+    private const string JsonMediaType = "application/json";
+
     /// <summary>
     /// Construct a client. Default: owns and disposes the HttpClient.
     /// Pass an existing <paramref name="http"/> to share an HttpClient
     /// across multiple clients (e.g. for shared connection pooling).
     /// </summary>
+    /// <remarks>
+    /// An injected <see cref="HttpClient"/> is never modified. Each client sends to its own
+    /// <paramref name="baseUri"/> and puts its own credential, <c>User-Agent</c> and <c>Accept</c> on each request, so
+    /// clients for different hosts can share one <see cref="HttpClient"/>, including one that has already sent
+    /// requests. An injected client's <see cref="HttpClient.BaseAddress"/> is ignored. Its
+    /// <see cref="HttpClient.DefaultRequestHeaders"/> are still sent with every request of every client that shares it,
+    /// so do not put a credential there.
+    /// </remarks>
     /// <param name="baseUri">Base URL for all requests. Trailing slash optional.</param>
     /// <param name="credential">Auth credential. Use <see cref="ApiCredential.None"/> for unauthenticated APIs.</param>
-    /// <param name="disableConnectionVerification">Disable TLS validation. For environments behind a TLS-intercepting proxy (Zscaler).</param>
+    /// <param name="disableConnectionVerification">Disable TLS validation. For environments behind a TLS-intercepting proxy (Zscaler). No effect on an injected <paramref name="http"/>: configure its handler instead.</param>
     /// <param name="http">Optionally inject an HttpClient. The client takes ownership only if <paramref name="http"/> is null.</param>
-    /// <param name="userAgent">User-Agent header. Default: <c>Tamp.Http/0.1.0</c>.</param>
+    /// <param name="userAgent">User-Agent header. Default: <c>Tamp.Http/0.1.0</c>. Follows any User-Agent in the default headers of an injected <paramref name="http"/>.</param>
     protected TampApiClient(
         Uri baseUri,
         ApiCredential credential,
@@ -110,6 +136,8 @@ public abstract class TampApiClient : IDisposable
         BaseUri = baseUri ?? throw new ArgumentNullException(nameof(baseUri));
         Credential = credential ?? throw new ArgumentNullException(nameof(credential));
         DisableConnectionVerification = disableConnectionVerification;
+        _requestBase = NormalizeBase(baseUri);
+        var agent = userAgent ?? "Tamp.Http/0.1.0";
 
         if (http is null)
         {
@@ -118,18 +146,22 @@ public abstract class TampApiClient : IDisposable
                 handler.ServerCertificateCustomValidationCallback = (_, _, _, _) => true;
             // RequestTimeout governs an owned client. HttpClient's built-in 100 s cap must not
             // fire first, or RequestTimeout could never be raised above it.
-            Http = new HttpClient(handler) { BaseAddress = NormalizeBase(baseUri), Timeout = System.Threading.Timeout.InfiniteTimeSpan };
+            Http = new HttpClient(handler) { BaseAddress = _requestBase, Timeout = System.Threading.Timeout.InfiniteTimeSpan };
+            Http.DefaultRequestHeaders.UserAgent.ParseAdd(agent);
+            Http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue(JsonMediaType));
             _disposeHttp = true;
         }
         else
         {
             Http = http;
             _disposeHttp = false;
-            if (http.BaseAddress is null) http.BaseAddress = NormalizeBase(baseUri);
-        }
 
-        Http.DefaultRequestHeaders.UserAgent.ParseAdd(userAgent ?? "Tamp.Http/0.1.0");
-        Http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            // The HttpClient may be shared, so nothing is written to it: the headers go on each request.
+            // Parsing here keeps an invalid User-Agent a constructor error.
+            using var parsed = new HttpRequestMessage();
+            parsed.Headers.UserAgent.ParseAdd(agent);
+            _perRequestUserAgent = parsed.Headers.UserAgent.ToString();
+        }
     }
 
     /// <summary>GET a JSON response and deserialize to <typeparamref name="T"/>.</summary>
@@ -165,18 +197,22 @@ public abstract class TampApiClient : IDisposable
     /// The auth header is applied automatically. The caller must check for success and dispose the response.
     /// </summary>
     /// <remarks>
+    /// A relative request URI is combined with <see cref="BaseUri"/>, and <see cref="HttpRequestMessage.RequestUri"/>
+    /// is set to the result. An absolute one must have the scheme, host and port of <see cref="BaseUri"/>. A
+    /// <c>User-Agent</c> or <c>Accept</c> already on the request is kept.
+    /// <para>
     /// <see cref="RequestTimeout"/> and the timeout and transport diagnostics apply here too. With
     /// <see cref="HttpCompletionOption.ResponseHeadersRead"/>, the limit covers the request up to the response
     /// headers only, not reading the body afterwards.
+    /// </para>
     /// </remarks>
+    /// <exception cref="ArgumentException">The request URI names another scheme, host or port than <see cref="BaseUri"/>. Nothing was sent.</exception>
     protected async Task<HttpResponseMessage> SendRawAsync(HttpRequestMessage request, HttpCompletionOption completion = HttpCompletionOption.ResponseContentRead, CancellationToken ct = default)
     {
         if (request is null) throw new ArgumentNullException(nameof(request));
-        Credential.ApplyTo(request.Headers);
-        var uri = request.RequestUri is null ? null
-            : request.RequestUri.IsAbsoluteUri ? request.RequestUri.ToString()
-            : ResolveRequestUri(request.RequestUri.OriginalString)?.ToString();
-        var (response, _) = await SendWithDiagnosticsAsync(request, completion, uri, ct).ConfigureAwait(false);
+        request.RequestUri = ResolveRequestUri(request.RequestUri);
+        ApplyHeaders(request);
+        var (response, _) = await SendWithDiagnosticsAsync(request, completion, request.RequestUri.ToString(), ct).ConfigureAwait(false);
         return response;
     }
 
@@ -186,10 +222,10 @@ public abstract class TampApiClient : IDisposable
     /// response with the time it took, for the HTTP-error message.
     /// </summary>
     private async Task<(HttpResponseMessage Response, TimeSpan Elapsed)> SendWithDiagnosticsAsync(
-        HttpRequestMessage request, HttpCompletionOption completion, string? resolvedUri, CancellationToken ct)
+        HttpRequestMessage request, HttpCompletionOption completion, string resolvedUri, CancellationToken ct)
     {
         var method = request.Method.Method;
-        var endpoint = $"{method} {resolvedUri ?? request.RequestUri?.ToString() ?? "(no URI)"}";
+        var endpoint = $"{method} {resolvedUri}";
         var limit = RequestTimeout;
 
         using var timeoutCts = new CancellationTokenSource();
@@ -259,24 +295,23 @@ public abstract class TampApiClient : IDisposable
 
     private async Task<HttpResponseMessage> SendInternalAsync(HttpMethod method, string relativeUri, object? body, CancellationToken ct)
     {
-        using var request = new HttpRequestMessage(method, relativeUri);
-        Credential.ApplyTo(request.Headers);
+        // The absolute URI is built here, from this client's BaseUri. HttpClient would combine a relative one
+        // with its own BaseAddress, which belongs to whoever set it.
+        var requestUri = ResolveRequestUri(string.IsNullOrEmpty(relativeUri) ? null : new Uri(relativeUri, UriKind.RelativeOrAbsolute));
+        var resolvedUri = requestUri.ToString();
+        using var request = new HttpRequestMessage(method, requestUri);
+        ApplyHeaders(request);
         if (body is not null)
         {
             var json = JsonSerializer.Serialize(body, body.GetType(), JsonOptions);
             request.Content = new StringContent(json, Encoding.UTF8, "application/json");
         }
 
-        // Resolve the eventual request URI ourselves — HttpClient
-        // populates RequestMessage on the response inconsistently
-        // (test handlers in particular often skip it).
-        var resolvedUri = ResolveRequestUri(relativeUri)?.ToString();
-
         var (response, elapsed) = await SendWithDiagnosticsAsync(request, HttpCompletionOption.ResponseContentRead, resolvedUri, ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
             var bodyText = await CaptureErrorBodyAsync(response, ct).ConfigureAwait(false);
-            var msg = $"{method.Method} {resolvedUri ?? relativeUri} -> {(int)response.StatusCode} {response.ReasonPhrase} (after {ApiFailureText.Seconds(elapsed)})";
+            var msg = $"{method.Method} {resolvedUri} -> {(int)response.StatusCode} {response.ReasonPhrase} (after {ApiFailureText.Seconds(elapsed)})";
             var status = response.StatusCode;
             response.Dispose();
             throw status switch
@@ -290,13 +325,52 @@ public abstract class TampApiClient : IDisposable
         return response;
     }
 
-    private Uri? ResolveRequestUri(string relative)
+    /// <summary>
+    /// The absolute URI to send to: <paramref name="uri"/> combined with <see cref="BaseUri"/> by the rules
+    /// <see cref="HttpClient"/> uses for its BaseAddress. The result always has the origin of <see cref="BaseUri"/>,
+    /// because the request carries this client's credential.
+    /// </summary>
+    private Uri ResolveRequestUri(Uri? uri)
     {
-        if (Uri.TryCreate(relative, UriKind.Absolute, out var abs)) return abs;
-        var baseAddr = Http.BaseAddress;
-        return baseAddr is null
-            ? null
-            : new Uri(baseAddr, relative.TrimStart('/'));
+        if (uri is null) return _requestBase;
+
+        // A relative URI can name a host too ("//host/path"), so check the result, not the input.
+        var resolved = uri.IsAbsoluteUri ? uri : new Uri(_requestBase, uri);
+        if (resolved.Scheme != _requestBase.Scheme
+            || resolved.Port != _requestBase.Port
+            || !string.Equals(resolved.IdnHost, _requestBase.IdnHost, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException(
+                $"The request URI points to {Origin(resolved)}, but this client sends only to {Origin(_requestBase)}. " +
+                "Pass a path relative to BaseUri, or construct a client for the other host.", nameof(uri));
+        }
+        return resolved;
+    }
+
+    private static string Origin(Uri u) => $"{u.Scheme}://{u.IdnHost}:{u.Port}";
+
+    private void ApplyHeaders(HttpRequestMessage request)
+    {
+        Credential.ApplyTo(request.Headers);
+        if (_perRequestUserAgent is null) return;
+        AddAfterDefaults(request, "User-Agent", _perRequestUserAgent);
+        AddAfterDefaults(request, "Accept", JsonMediaType);
+    }
+
+    /// <summary>
+    /// Put a header on the request unless it has one. HttpClient sends its default values for a header only when the
+    /// request has none, so the injected client's defaults are repeated here, in front of ours.
+    /// </summary>
+    private void AddAfterDefaults(HttpRequestMessage request, string name, string value)
+    {
+        if (request.Headers.NonValidated.Contains(name)) return;
+        // NonValidated: safe to read while other clients send through the same HttpClient.
+        if (Http.DefaultRequestHeaders.NonValidated.TryGetValues(name, out var defaults) && defaults.Count > 0)
+        {
+            var separator = name == "User-Agent" ? " " : ", ";
+            value = value.Length == 0 ? defaults.ToString() : $"{defaults}{separator}{value}";
+        }
+        if (value.Length > 0) request.Headers.TryAddWithoutValidation(name, value);
     }
 
     private async Task<string?> CaptureErrorBodyAsync(HttpResponseMessage response, CancellationToken ct)
@@ -322,7 +396,7 @@ public abstract class TampApiClient : IDisposable
 
     private static Uri NormalizeBase(Uri u)
     {
-        // HttpClient.BaseAddress requires a trailing slash for HttpClient.SendAsync to combine with relative URIs correctly.
+        // Without a trailing slash, combining with a relative URI replaces the last path segment.
         if (u.AbsoluteUri.EndsWith('/')) return u;
         return new Uri(u.AbsoluteUri + "/");
     }
